@@ -1,4 +1,16 @@
 export function registerHealthRoutes(app, deps) {
+  app.get('/', async () => {
+    return {
+      service: 'notes-ai-backend',
+      status: 'ok',
+      time: new Date().toISOString(),
+    };
+  });
+
+  app.get('/favicon.ico', async (_request, reply) => {
+    return reply.status(204).send();
+  });
+
   app.get('/healthz', async () => {
     return { status: 'ok', time: new Date().toISOString() };
   });

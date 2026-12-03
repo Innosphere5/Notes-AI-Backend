@@ -18,8 +18,10 @@ import { registerHealthRoutes } from './routes/health.js';
 import { registerNoteRoutes } from './routes/notes.js';
 import { registerTopicRoutes } from './routes/topics.js';
 import { registerUploadRoutes } from './routes/uploads.js';
+import { createGeminiService } from './services/ai/gemini.js';
 import { GeminiKeyPool } from './services/ai/keyPool.js';
 import { createCacheService } from './services/cache/redisCache.js';
+import { drainPendingJobs } from './services/jobs/queue.js';
 import { createQuotaService } from './services/quota.js';
 import { createStorageService } from './services/storage/supabase.js';
 
@@ -60,10 +62,7 @@ export async function buildApp(overrides = {}) {
     : [];
 
   await app.register(cors, {
-    origin:
-      allowedOrigins.length > 0
-        ? allowedOrigins
-        : env.NODE_ENV !== 'production',
+    origin: allowedOrigins.length > 0 ? allowedOrigins : true,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id'],
   });
@@ -98,6 +97,43 @@ export async function buildApp(overrides = {}) {
     });
 
   const deviceAuth = makeDeviceAuthPreHandler(db, cache);
+
+  let serverlessGemini = null;
+  const triggerWorker =
+    overrides.triggerWorker ??
+    (process.env.VERCEL
+      ? () => {
+          if (!serverlessGemini) {
+            serverlessGemini = createGeminiService({
+              keyPool,
+              db,
+              models: {
+                vision: env.GEMINI_MODEL_VISION,
+                text: env.GEMINI_MODEL_TEXT,
+              },
+              timeoutMs: 60_000,
+            });
+          }
+          const task = drainPendingJobs({
+            db,
+            storage,
+            gemini: serverlessGemini,
+            cache,
+            keyPool,
+            quota,
+            env,
+            logger,
+            maxJobs: 5,
+          }).catch((err) => {
+            logger.error({ err_msg: err?.message }, 'Serverless background job failed');
+          });
+          const requestCtx = globalThis[Symbol.for('@vercel/request-context')]?.get?.();
+          if (requestCtx && typeof requestCtx.waitUntil === 'function') {
+            requestCtx.waitUntil(task);
+          }
+        }
+      : null);
+
   const deps = {
     env,
     db,
@@ -107,6 +143,7 @@ export async function buildApp(overrides = {}) {
     quota,
     rateLimiter,
     deviceAuth,
+    triggerWorker,
   };
 
   registerHealthRoutes(app, deps);

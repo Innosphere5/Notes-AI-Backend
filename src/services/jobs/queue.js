@@ -9,6 +9,88 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function runSingleJob({
+  job,
+  workerId,
+  db,
+  storage,
+  gemini,
+  cache = null,
+  keyPool,
+  quota,
+  env,
+  logger,
+}) {
+  const heartbeat = setInterval(() => {
+    void db.heartbeatJob(job.id, workerId, 300).catch(() => {});
+  }, 60_000);
+
+  try {
+    if (job.kind === 'generate') {
+      await handleGenerateJob({
+        job,
+        db,
+        storage,
+        gemini,
+        cache,
+        keyPool,
+        quota,
+        env,
+        logger,
+      });
+    } else if (job.kind === 'render') {
+      await handleRenderJob({ job, db, storage, cache, logger });
+    } else if (job.kind === 'cleanup') {
+      await runCleanupSweep({ db, storage, env, logger });
+      await db.completeJob(job.id);
+    } else {
+      await db.failJob(job.id, `Unknown job kind: ${job.kind}`);
+    }
+  } finally {
+    clearInterval(heartbeat);
+  }
+}
+
+/**
+ * Drain up to `maxJobs` queued jobs immediately (used by serverless waitUntil).
+ */
+export async function drainPendingJobs({
+  db,
+  storage,
+  gemini,
+  cache = null,
+  keyPool,
+  quota,
+  env,
+  logger,
+  maxJobs = 5,
+}) {
+  const workerId = `serverless-${process.pid}-${randomUUID().slice(0, 8)}`;
+  let processed = 0;
+
+  while (processed < maxJobs) {
+    const claimed = await db.claimJob(workerId, 300);
+    if (!claimed) {
+      break;
+    }
+    await runSingleJob({
+      job: claimed,
+      workerId,
+      db,
+      storage,
+      gemini,
+      cache,
+      keyPool,
+      quota,
+      env,
+      logger,
+    });
+    processed += 1;
+  }
+
+  return processed;
+}
+
 export function createWorkerLoop({
   db,
   storage,
@@ -25,33 +107,20 @@ export function createWorkerLoop({
 
   async function processOneJob(job) {
     currentJob = job;
-    const heartbeat = setInterval(() => {
-      void db.heartbeatJob(job.id, workerId, 300).catch(() => {});
-    }, 60_000);
-
     try {
-      if (job.kind === 'generate') {
-        await handleGenerateJob({
-          job,
-          db,
-          storage,
-          gemini,
-          cache,
-          keyPool,
-          quota,
-          env,
-          logger,
-        });
-      } else if (job.kind === 'render') {
-        await handleRenderJob({ job, db, storage, cache, logger });
-      } else if (job.kind === 'cleanup') {
-        await runCleanupSweep({ db, storage, env, logger });
-        await db.completeJob(job.id);
-      } else {
-        await db.failJob(job.id, `Unknown job kind: ${job.kind}`);
-      }
+      await runSingleJob({
+        job,
+        workerId,
+        db,
+        storage,
+        gemini,
+        cache,
+        keyPool,
+        quota,
+        env,
+        logger,
+      });
     } finally {
-      clearInterval(heartbeat);
       currentJob = null;
     }
   }

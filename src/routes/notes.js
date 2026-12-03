@@ -123,6 +123,7 @@ export function registerNoteRoutes(app, deps) {
           idempotencyKey,
         });
         await deps.db.enqueueJob({ noteId: note.id, kind: 'generate' });
+        deps.triggerWorker?.();
       } catch (err) {
         // Unique race on idempotency key or transient insert failure
         const raceExisting = await deps.db
@@ -248,6 +249,13 @@ export function registerNoteRoutes(app, deps) {
         throw new AppError('NOT_FOUND', 'Note not found', 404);
       }
 
+      if (note.status === 'queued' && deps.triggerWorker) {
+        const lastTouchedMs = new Date(note.updated_at || note.created_at).getTime();
+        if (Number.isFinite(lastTouchedMs) && Date.now() - lastTouchedMs > 5000) {
+          deps.triggerWorker();
+        }
+      }
+
       const files =
         note.status === 'ready'
           ? await signNoteFiles(
@@ -364,6 +372,7 @@ export function registerNoteRoutes(app, deps) {
       }
 
       await deps.db.enqueueJob({ noteId: updated.id, kind: 'render' });
+      deps.triggerWorker?.();
       if (deps.cache) {
         await deps.cache
           .invalidateNoteVersioned(request.deviceId, updated.id, body.base_version)
@@ -407,6 +416,7 @@ export function registerNoteRoutes(app, deps) {
         error_message: null,
       });
       await deps.db.enqueueJob({ noteId: existing.id, kind: 'render' });
+      deps.triggerWorker?.();
       if (deps.cache) {
         await deps.cache
           .invalidateNoteVersioned(
@@ -470,6 +480,7 @@ export function registerNoteRoutes(app, deps) {
           error_message: null,
         });
         await deps.db.enqueueJob({ noteId: existing.id, kind: 'generate' });
+        deps.triggerWorker?.();
         if (deps.cache) {
           await deps.cache
             .invalidateNoteVersioned(
@@ -550,6 +561,13 @@ export function registerNoteRoutes(app, deps) {
       const note = await deps.db.getNoteById(request.deviceId, idCheck.data);
       if (!note) {
         throw new AppError('NOT_FOUND', 'Note not found', 404);
+      }
+
+      if (note.status === 'queued' && deps.triggerWorker) {
+        const lastTouchedMs = new Date(note.updated_at || note.created_at).getTime();
+        if (Number.isFinite(lastTouchedMs) && Date.now() - lastTouchedMs > 5000) {
+          deps.triggerWorker();
+        }
       }
       if (note.status !== 'ready') {
         throw new AppError(

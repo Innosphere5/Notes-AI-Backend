@@ -278,7 +278,12 @@ export function registerRateLimit(app, options) {
   const controller = options.controller ?? createRateLimitController(options);
 
   app.addHook('onRequest', async (request) => {
-    if (request.url === '/healthz' || request.url === '/readyz') {
+    if (
+      request.url === '/' ||
+      request.url === '/favicon.ico' ||
+      request.url === '/healthz' ||
+      request.url === '/readyz'
+    ) {
       return;
     }
 

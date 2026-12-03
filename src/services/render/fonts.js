@@ -6,6 +6,17 @@ import fontkit from '@pdf-lib/fontkit';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const FONTS_DIR = path.join(__dirname, 'assets', 'fonts');
 
+// Static URL references allow bundlers like Vercel's nft to trace every font asset.
+const FONT_URLS = {
+  'Kalam_400Regular.ttf': new URL('./assets/fonts/Kalam_400Regular.ttf', import.meta.url),
+  'Kalam_700Bold.ttf': new URL('./assets/fonts/Kalam_700Bold.ttf', import.meta.url),
+  'PatrickHand_400Regular.ttf': new URL('./assets/fonts/PatrickHand_400Regular.ttf', import.meta.url),
+  'Caveat_400Regular.ttf': new URL('./assets/fonts/Caveat_400Regular.ttf', import.meta.url),
+  'Caveat_600SemiBold.ttf': new URL('./assets/fonts/Caveat_600SemiBold.ttf', import.meta.url),
+  'JetBrainsMono_400Regular.ttf': new URL('./assets/fonts/JetBrainsMono_400Regular.ttf', import.meta.url),
+  'NotoSansMath_400Regular.ttf': new URL('./assets/fonts/NotoSansMath_400Regular.ttf', import.meta.url),
+};
+
 const FONT_FILES = {
   neat: {
     regular: 'Kalam_400Regular.ttf',
@@ -38,7 +49,8 @@ const fontkitCache = new Map();
 export function loadFontBuffer(filename) {
   let buf = bufferCache.get(filename);
   if (!buf) {
-    buf = fs.readFileSync(path.join(FONTS_DIR, filename));
+    const target = FONT_URLS[filename] ?? path.join(FONTS_DIR, filename);
+    buf = fs.readFileSync(target);
     bufferCache.set(filename, buf);
   }
   return buf;
