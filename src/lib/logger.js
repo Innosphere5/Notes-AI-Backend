@@ -1,0 +1,39 @@
+import pino from 'pino';
+import { env } from '../config/env.js';
+
+export const logger = pino({
+  level: env.LOG_LEVEL,
+  redact: {
+    paths: [
+      'req.headers.authorization',
+      'headers.authorization',
+      'secret',
+      'device_secret',
+      'secret_hash',
+      'apiKey',
+      'GEMINI_API_KEY_1',
+      'GEMINI_API_KEY_2',
+      'GEMINI_API_KEY_3',
+      'GEMINI_API_KEY_4',
+      'GEMINI_API_KEY_5',
+      'GEMINI_API_KEY_6',
+      'GEMINI_API_KEY_7',
+      'GEMINI_API_KEY_8',
+      'GEMINI_API_KEY_9',
+      'GEMINI_API_KEY_10',
+      'GEMINI_API_KEYS',
+      'SUPABASE_SERVICE_ROLE_KEY',
+      'UPSTASH_REDIS_REST_TOKEN',
+      'imageBase64',
+      'prompt',
+    ],
+    censor: '[REDACTED]',
+  },
+  base: {
+    service: 'notedesk-backend',
+  },
+});
+
+export function childLogger(context) {
+  return logger.child(context);
+}
