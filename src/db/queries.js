@@ -234,7 +234,7 @@ export function createDatabaseRepo(supabase = getSupabaseClient()) {
         .delete()
         .eq('device_id', deviceId)
         .eq('id', noteId)
-        .select('id, image_paths, file_paths')
+        .select('id, image_paths, file_paths, content_version')
         .maybeSingle();
       if (error) throw error;
       return data;

@@ -65,7 +65,7 @@ describe('Upstash Redis Cache DB layer & AI pipeline caching', () => {
     expect(getNotesListSpy).toHaveBeenCalledTimes(1);
 
     // Creating a note bumps notes list version -> next GET refreshes from DB
-    await app.inject({
+    const createdNoteRes = await app.inject({
       method: 'POST',
       url: '/v1/notes',
       headers: { authorization: auth, 'idempotency-key': 'cache-note-1' },
@@ -75,8 +75,22 @@ describe('Upstash Redis Cache DB layer & AI pipeline caching', () => {
         options: { handwriting: 'neat', paper: 'ruled', ink: 'blue', notes_style: 'full' },
       },
     });
-    await app.inject({ method: 'GET', url: '/v1/notes', headers: { authorization: auth } });
+    const listAfterCreate = await app.inject({ method: 'GET', url: '/v1/notes', headers: { authorization: auth } });
     expect(getNotesListSpy).toHaveBeenCalledTimes(2);
+    expect(listAfterCreate.json().items.length).toBe(1);
+
+    // Deleting a note deletes from DB and invalidates notes list cache
+    const delRes = await app.inject({
+      method: 'DELETE',
+      url: `/v1/notes/${createdNoteRes.json().note_id}`,
+      headers: { authorization: auth },
+    });
+    expect(delRes.statusCode).toBe(200);
+    expect(delRes.json().deleted).toBe(true);
+
+    const listAfterDelete = await app.inject({ method: 'GET', url: '/v1/notes', headers: { authorization: auth } });
+    expect(getNotesListSpy).toHaveBeenCalledTimes(3);
+    expect(listAfterDelete.json().items.length).toBe(0);
 
     await app.close();
   });

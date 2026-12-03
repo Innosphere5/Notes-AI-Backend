@@ -521,7 +521,13 @@ export function registerNoteRoutes(app, deps) {
         await deps.storage.removeObjects(NOTES_BUCKET, noteFiles).catch(() => {});
       }
       if (deps.cache) {
-        await deps.cache.invalidateNote(request.deviceId, deleted.id).catch(() => {});
+        await deps.cache
+          .invalidateNoteVersioned(
+            request.deviceId,
+            deleted.id,
+            deleted.content_version ?? 1
+          )
+          .catch(() => {});
       }
 
       return { deleted: true, id: deleted.id };
