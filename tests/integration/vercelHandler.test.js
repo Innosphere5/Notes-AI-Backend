@@ -2,9 +2,9 @@ import http from 'node:http';
 import { describe, expect, it } from 'vitest';
 
 describe('Vercel serverless handler entrypoint', () => {
-  it('handles GET / and GET /healthz via api/index.js without calling listen()', async () => {
+  it('handles GET / and GET /healthz via src/app.js without calling listen()', async () => {
     process.env.VERCEL = '1';
-    const { default: handler } = await import('../../api/index.js');
+    const { default: handler } = await import('../../src/app.js');
 
     const server = http.createServer((req, res) => {
       void handler(req, res);

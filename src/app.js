@@ -1,7 +1,7 @@
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import Fastify from 'fastify';
-import { getConfiguredGeminiKeys } from './config/env.js';
+import { getConfiguredGeminiKeys, loadEnv } from './config/env.js';
 import { createDatabaseRepo } from './db/queries.js';
 import { logger } from './lib/logger.js';
 import { makeDeviceAuthPreHandler } from './plugins/deviceAuth.js';
@@ -18,15 +18,13 @@ import { registerHealthRoutes } from './routes/health.js';
 import { registerNoteRoutes } from './routes/notes.js';
 import { registerTopicRoutes } from './routes/topics.js';
 import { registerUploadRoutes } from './routes/uploads.js';
-import { createGeminiService } from './services/ai/gemini.js';
 import { GeminiKeyPool } from './services/ai/keyPool.js';
 import { createCacheService } from './services/cache/redisCache.js';
-import { drainPendingJobs } from './services/jobs/queue.js';
 import { createQuotaService } from './services/quota.js';
 import { createStorageService } from './services/storage/supabase.js';
 
 export async function buildApp(overrides = {}) {
-  const env = overrides.env;
+  const env = overrides.env ?? loadEnv();
   const db = overrides.db ?? createDatabaseRepo();
   const storage = overrides.storage ?? createStorageService();
   const keyPool =
@@ -98,33 +96,42 @@ export async function buildApp(overrides = {}) {
 
   const deviceAuth = makeDeviceAuthPreHandler(db, cache);
 
-  let serverlessGemini = null;
+  let serverlessGeminiPromise = null;
   const triggerWorker =
     overrides.triggerWorker ??
     (process.env.VERCEL
       ? () => {
-          if (!serverlessGemini) {
-            serverlessGemini = createGeminiService({
-              keyPool,
+          const task = (async () => {
+            if (!serverlessGeminiPromise) {
+              serverlessGeminiPromise = import('./services/ai/gemini.js').then(
+                ({ createGeminiService }) =>
+                  createGeminiService({
+                    keyPool,
+                    db,
+                    models: {
+                      vision: env.GEMINI_MODEL_VISION,
+                      text: env.GEMINI_MODEL_TEXT,
+                    },
+                    timeoutMs: 60_000,
+                  })
+              );
+            }
+            const [gemini, { drainPendingJobs }] = await Promise.all([
+              serverlessGeminiPromise,
+              import('./services/jobs/queue.js'),
+            ]);
+            await drainPendingJobs({
               db,
-              models: {
-                vision: env.GEMINI_MODEL_VISION,
-                text: env.GEMINI_MODEL_TEXT,
-              },
-              timeoutMs: 60_000,
+              storage,
+              gemini,
+              cache,
+              keyPool,
+              quota,
+              env,
+              logger,
+              maxJobs: 5,
             });
-          }
-          const task = drainPendingJobs({
-            db,
-            storage,
-            gemini: serverlessGemini,
-            cache,
-            keyPool,
-            quota,
-            env,
-            logger,
-            maxJobs: 5,
-          }).catch((err) => {
+          })().catch((err) => {
             logger.error({ err_msg: err?.message }, 'Serverless background job failed');
           });
           const requestCtx = globalThis[Symbol.for('@vercel/request-context')]?.get?.();
@@ -154,4 +161,45 @@ export async function buildApp(overrides = {}) {
   registerExportRoutes(app, deps);
 
   return app;
+}
+
+let vercelAppPromise = null;
+
+async function getVercelApp() {
+  if (!vercelAppPromise) {
+    vercelAppPromise = (async () => {
+      const env = loadEnv();
+      const app = await buildApp({ env });
+      await app.ready();
+      return app;
+    })().catch((err) => {
+      vercelAppPromise = null;
+      throw err;
+    });
+  }
+  return vercelAppPromise;
+}
+
+/**
+ * Default Vercel Fastify serverless entrypoint (`@vercel/fastify` detects `src/app.js`).
+ */
+export default async function handler(req, res) {
+  try {
+    const app = await getVercelApp();
+    app.server.emit('request', req, res);
+  } catch (err) {
+    console.error('API handler error:', err);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(
+        JSON.stringify({
+          error: {
+            code: 'INTERNAL',
+            message: err?.message || 'API server failed to initialize',
+          },
+        })
+      );
+    }
+  }
 }

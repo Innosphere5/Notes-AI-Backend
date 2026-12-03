@@ -1,8 +1,7 @@
 import pino from 'pino';
-import { env } from '../config/env.js';
 
 export const logger = pino({
-  level: env.LOG_LEVEL,
+  level: process.env.LOG_LEVEL || 'info',
   redact: {
     paths: [
       'req.headers.authorization',

@@ -82,4 +82,13 @@ export function getConfiguredGeminiKeys(config) {
   return keys;
 }
 
-export const env = loadEnv();
+export const env = (() => {
+  try {
+    return loadEnv();
+  } catch (err) {
+    if (process.env.VERCEL) {
+      return null;
+    }
+    throw err;
+  }
+})();
